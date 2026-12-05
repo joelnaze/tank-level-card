@@ -3,7 +3,7 @@
  * Configuration minimale (les entités du capteur TANK-LEVEL-C6 sont trouvées automatiquement) :
  *   type: custom:tank-level-card
  *
- * Paramètres facultatifs : name, layout (full | compact : réservoir + batterie seulement),
+ * Paramètres facultatifs : name, layout (full | compact : réservoir + batterie seulement, un clic déplie la carte complète),
  * shape (rectangle | cylinder_vertical | cylinder_horizontal : sinon lue sur l'entité « Shape » de l'appareil),
  * stale_hours (au-delà, la mesure est jugée ancienne, 13 h par défaut),
  * maintenance (input_boolean ou switch du mode maintenance, input_boolean.cuve_maintenance par défaut : bouton sur la carte),
@@ -67,8 +67,8 @@ class TankLevelCard extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>
         :host { --c1: #ffc247; --c2: #b36b00; --glow: transparent; }
-        ha-card { padding: 16px; overflow: hidden; }
-        .title { font-size: 1.05em; font-weight: 500; color: var(--secondary-text-color); margin-bottom: 4px; }
+        ha-card { padding: 16px; overflow: hidden; position: relative; }
+        .title { padding-right: 24px; font-size: 1.05em; font-weight: 500; color: var(--secondary-text-color); margin-bottom: 4px; }
         .row { display: flex; align-items: center; gap: 18px; }
         .row.h { flex-wrap: wrap; }
         svg.tank { width: 130px; flex: none; overflow: visible; }
@@ -94,13 +94,14 @@ class TankLevelCard extends HTMLElement {
         .batt { display: flex; align-items: center; gap: 6px; }
         .pcttext { display: none; font-size: 26px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle;
                    paint-order: stroke; stroke: var(--card-background-color, #000); stroke-width: 4px; stroke-linejoin: round; }
-        .maint { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 14px;
-                 border: 1px solid var(--divider-color, #888); background: transparent; color: var(--secondary-text-color);
-                 font: inherit; font-size: .85em; cursor: pointer; }
+        .maint { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; padding: 0; border: none; border-radius: 50%;
+                 display: inline-flex; align-items: center; justify-content: center; background: transparent;
+                 color: var(--secondary-text-color); opacity: .4; cursor: pointer; }
+        .maint:hover { opacity: 1; }
         .maint[hidden] { display: none; }
-        .maint .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--disabled-text-color, #9e9e9e); }
-        .maint.on { border-color: #ef6c00; color: #ef6c00; }
-        .maint.on .dot { background: #ef6c00; }
+        .maint svg { width: 16px; height: 16px; fill: currentColor; }
+        .maint.on { color: #ef6c00; opacity: 1; background: rgba(239, 108, 0, .14); }
+        .clickable { cursor: pointer; }
         .compact { padding: 12px 16px; text-align: center; }
         .compact .row { flex-direction: column; gap: 6px; }
         .compact svg.tank { width: 96px; }
@@ -114,6 +115,7 @@ class TankLevelCard extends HTMLElement {
         @media (prefers-reduced-motion: reduce) { .wave1, .wave2, .alarm .shell { animation: none; } .water { transition: none; } }
       </style>
       <ha-card>
+        <button class="maint" id="maint" type="button" hidden><svg viewBox="0 0 24 24"><path d="M22.7 19L13.6 9.9C14.5 7.6 14 4.9 12.1 3C10.1 1 7.1 0.6 4.7 1.7L9 6L6 9L1.6 4.7C0.4 7.1 0.9 10.1 2.9 12.1C4.8 14 7.5 14.5 9.9 13.6L19 22.7C19.4 23.1 20 23.1 20.4 22.7L22.7 20.4C23.1 20 23.1 19.3 22.7 19Z"/></svg></button>
         <div class="title"></div>
         <div class="row">
           <svg class="tank" viewBox="0 0 150 200"></svg>
@@ -125,10 +127,15 @@ class TankLevelCard extends HTMLElement {
               <div id="age"></div>
               <div class="batt" id="batt"></div>
             </div>
-            <button class="maint" id="maint" type="button" hidden><span class="dot"></span><span id="mlabel">Maintenance</span></button>
           </div>
         </div>
       </ha-card>`;
+    this._expanded = false;
+    this.shadowRoot.querySelector("ha-card").addEventListener("click", () => {
+      if (this._config.layout !== "compact") return;
+      this._expanded = !this._expanded;
+      if (this._hass) this.hass = this._hass;
+    });
     this.shadowRoot.querySelector("#maint").addEventListener("click", ev => {
       ev.stopPropagation();
       if (this._hass && this._maintEnt) {
@@ -262,7 +269,8 @@ class TankLevelCard extends HTMLElement {
     /* Forme : configuration, sinon entité « Shape » de l'appareil */
     const shapeEnt = stateOf(c.shape_entity);
     const shape = tlNormShape(c.shape || (shapeEnt && shapeEnt.state));
-    const compact = c.layout === "compact";
+    const compactCfg = c.layout === "compact";
+    const compact = compactCfg && !this._expanded; /* en mode résumé, un clic déplie la carte complète */
     const key = shape + (compact ? "c" : "f");
     if (this._key !== key) {
       this._key = key;
@@ -290,6 +298,7 @@ class TankLevelCard extends HTMLElement {
     q("ha-card").classList.toggle("alarm", alarm);
     q("ha-card").classList.toggle("dim", dim);
     q("ha-card").classList.toggle("compact", compact);
+    q("ha-card").classList.toggle("clickable", compactCfg);
     q("#pctsvg").textContent = noData ? "—" : Math.round(level) + " %";
 
     q(".title").textContent = c.name || "Cuve à fuel";
@@ -312,10 +321,9 @@ class TankLevelCard extends HTMLElement {
     const mBtn = q("#maint"), mSt = stateOf(this._maintEnt), mOn = !!mSt && mSt.state === "on";
     mBtn.hidden = !mSt;
     mBtn.classList.toggle("on", mOn);
-    q("#mlabel").textContent = mOn ? "Maintenance activée" : "Maintenance";
     mBtn.setAttribute("title", mOn
-      ? "Désactiver : l'ESP se remet en veille au prochain cycle"
-      : "Activer : l'ESP reste éveillé (mises à jour, tests), la batterie se vide plus vite");
+      ? "Maintenance activée : l'ESP reste éveillé. Cliquer pour désactiver"
+      : "Maintenance : cliquer pour garder l'ESP éveillé (mises à jour, tests), la batterie se vide plus vite");
 
     const marks = q("#marks");
     marks.innerHTML = "";

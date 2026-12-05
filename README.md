@@ -1,6 +1,6 @@
 # Tank level card
 
-Carte Lovelace (sans dépendance) pour un capteur de niveau de cuve à fuel ou à mazout : réservoir animé (rectangulaire, cylindrique vertical ou couché), pourcentage, profondeur, alarmes niveau bas et haut, défaut capteur, ancienneté de la mesure, batterie et bouton de maintenance. Les entités de l'appareil sont détectées automatiquement.
+Carte Lovelace (sans dépendance) pour un capteur de niveau de cuve à fuel ou à mazout : réservoir animé (rectangulaire, cylindrique vertical ou couché), pourcentage, profondeur, alarmes niveau bas et haut, défaut capteur, ancienneté de la mesure, batterie et interrupteur de maintenance discret. Les entités de l'appareil sont détectées automatiquement.
 
 ## Installation
 
@@ -19,10 +19,10 @@ Paramètres facultatifs, tous réglables dans l'éditeur visuel :
 | Paramètre | Rôle |
 |---|---|
 | `name` | Titre de la carte |
-| `layout` | `full` ou `compact` (réservoir et batterie seulement) |
+| `layout` | `full` ou `compact` (réservoir et batterie seulement ; un clic sur la carte la déplie en version complète, un second clic la replie) |
 | `shape` | `rectangle`, `cylinder_vertical` ou `cylinder_horizontal` (cuve couchée). Si absent, lu sur l'entité « Shape » de l'appareil |
 | `stale_hours` | Au-delà, la mesure est jugée ancienne (13 h par défaut, pour un réveil toutes les 6 h) |
-| `maintenance` | `input_boolean` ou `switch` du mode maintenance (`input_boolean.cuve_maintenance` par défaut). Affiche un bouton sur la carte |
+| `maintenance` | `input_boolean` ou `switch` du mode maintenance (`input_boolean.cuve_maintenance` par défaut). Affiche une petite icône clé à molette discrète dans le coin de la carte (orange quand la maintenance est activée) |
 | `level`, `depth`, `low`, `high`, `fault`, `battery` | Forcer une entité |
 | `min`, `max` | Entités `number` des seuils, affichées comme repères sur le réservoir |
 
