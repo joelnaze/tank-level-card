@@ -85,14 +85,12 @@ class TankLevelCard extends HTMLElement {
         .ticklbl { fill: var(--secondary-text-color); font-size: 9px; }
         .mark { stroke-width: 1.6; stroke-dasharray: 4 3; }
         .info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-        .pct { font-size: 2.6em; font-weight: 600; line-height: 1; color: var(--primary-text-color); }
-        .pct small { font-size: .45em; font-weight: 500; color: var(--secondary-text-color); margin-left: 2px; }
-        .dim .pct { opacity: .6; }
         .badge { align-self: flex-start; padding: 3px 12px; border-radius: 14px; color: #fff; font-size: .85em; font-weight: 500; background: #43a047; }
         .meta { display: flex; flex-direction: column; gap: 4px; font-size: .92em; color: var(--secondary-text-color); }
         .meta b { color: var(--primary-text-color); font-weight: 500; }
         .batt { display: flex; align-items: center; gap: 6px; }
-        .pcttext { display: none; font-size: 26px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle;
+        .dim .pcttext { opacity: .75; }
+        .pcttext { font-size: 28px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle;
                    paint-order: stroke; stroke: var(--card-background-color, #000); stroke-width: 4px; stroke-linejoin: round; }
         .maint { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; padding: 0; border: none; border-radius: 50%;
                  display: inline-flex; align-items: center; justify-content: center; background: transparent;
@@ -106,8 +104,7 @@ class TankLevelCard extends HTMLElement {
         .compact .row { flex-direction: column; gap: 6px; }
         .compact svg.tank { width: 96px; }
         .compact svg.tank.h { width: 150px; }
-        .compact .pcttext { display: block; }
-        .compact .pct, .compact .badge, .compact #depth, .compact #age, .compact #ticks, .compact #marks { display: none; }
+        .compact .badge, .compact #depth, .compact #age, .compact #ticks, .compact #marks { display: none; }
         .compact .badge.issue { display: block; align-self: center; }
         .compact .info { align-items: center; }
         @keyframes slide { to { transform: translateX(-40px); } }
@@ -120,7 +117,6 @@ class TankLevelCard extends HTMLElement {
         <div class="row">
           <svg class="tank" viewBox="0 0 150 200"></svg>
           <div class="info">
-            <div class="pct"><span id="pct">—</span><small>%</small></div>
             <div class="badge" id="state">—</div>
             <div class="meta">
               <div id="depth"></div>
@@ -305,7 +301,6 @@ class TankLevelCard extends HTMLElement {
     /* Hauteur du liquide dessinée : le niveau est un volume, converti en hauteur selon la forme */
     const frac = noData ? 0 : tlVolToHeight(Math.max(0, Math.min(100, level)) / 100, g.horiz);
     q("#water").style.transform = `translateY(${g.yT - 12 + (g.yB - g.yT) * (1 - frac)}px)`;
-    q("#pct").textContent = noData ? "—" : Math.round(level);
     const badge = q("#state");
     badge.textContent = label; badge.style.background = bg;
     badge.classList.toggle("issue", issue);
