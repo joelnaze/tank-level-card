@@ -1,27 +1,33 @@
 substitutions:
   name: cuve-mazout
   friendly_name: Cuve mazout
-  # Forme de la cuve : rectangle, cylinder_vertical ou cylinder_horizontal (cylindre couché).
-  # Le niveau en % est un niveau en VOLUME : pour un cylindre couché, il n'est pas
-  # proportionnel à la hauteur de mazout, la conversion est faite ici.
-  forme_cuve: rectangle
-  # Calibrage : distance capteur -> surface du mazout.
-  # vide = distance capteur -> fond de la cuve ; pleine = distance capteur -> surface à 100 %.
-  # Pour un cylindre, (vide - pleine) doit être le diamètre intérieur (ou la hauteur utile).
-  distance_vide_cm: "120"
-  distance_pleine_cm: "30"
-  # Plage de mesures acceptées : au-dessous du minimum (zone aveugle du module : JSN-SR04T
-  # environ 20 cm, AJ-SR04M environ 25 cm) ou au-delà du maximum, la mesure est écartée.
+
+  # ---- Cuve (à adapter) ----
+  # forme_cuve : cylindre_horizontal | cylindre_vertical | rectangulaire
+  # (la carte tank-level-card lit cette valeur et dessine la bonne forme)
+  forme_cuve: cylindre_horizontal
+  longueur_cm: "130"      # cylindre horizontal, rectangulaire
+  largeur_cm: "0"         # rectangulaire
+  diametre_cm: "120"      # cylindres (hauteur de liquide maximale d'un cylindre horizontal)
+  hauteur_cm: "0"         # cylindre vertical, rectangulaire
+  # Distance capteur -> fond intérieur de la cuve (compter la rehausse éventuelle)
+  distance_fond_cm: "145"
+  # 0 = volume calculé par la géométrie, sinon capacité réelle de la cuve en litres
+  capacite_litres: "0"
+  # Zone aveugle du module AJ-SR04 : toute mesure plus courte est ignorée
   distance_min_cm: "20"
-  distance_max_cm: "150"
-  # Volume total de la cuve à 100 %, en litres.
-  capacite_litres: "1500"
-  # Broches (éviter GPIO4, 5, 8, 9, 15 : strapping). Vérifier la sérigraphie de la Beetle.
-  pin_trigger: GPIO1
-  pin_echo: GPIO2
-  pin_power: GPIO3
+  # Une mesure plus longue que (fond + marge) est aberrante et ignorée
+  marge_fond_cm: "15"
+
+  # ---- Broches (à confirmer sur le brochage de la Beetle) ----
+  # Éviter GPIO4, 5, 8, 9, 12, 13, 15. L'ADC du C6 n'existe que sur GPIO0 à 6.
+  pin_trigger: GPIO19
+  pin_echo: GPIO20
+  pin_power: GPIO22
+  pin_batterie: GPIO6
+
   duree_veille: 6h
-  # Temps laissé pour obtenir une mesure valide avant de déclarer le capteur en défaut.
+  # Temps laissé pour obtenir une mesure valide avant de déclarer le capteur en défaut
   delai_mesure: 15s
 
 esphome:
@@ -31,7 +37,7 @@ esphome:
   # La carte tank-level-card cherche le modèle "TANK-LEVEL-C6" pour trouver ses entités.
   project:
     name: "bethebiz.TANK-LEVEL-C6"
-    version: "1.1.0"
+    version: "1.2.0"
   on_boot:
     priority: -100
     then:
@@ -104,7 +110,10 @@ script:
           condition:
             lambda: 'return id(mode_maintenance).has_state();'
           timeout: 10s
+      # Ces valeurs partent même sans mesure valide (défaut capteur).
       - component.update: forme_txt
+      - component.update: batterie_v
+      - component.update: batterie_pct
       - component.update: wifi_rssi
       - delay: 2s
       - if:
@@ -191,9 +200,12 @@ binary_sensor:
       return p > id(seuil_haut).state;
 
 switch:
+  # MOSFET canal P : broche à l'état bas = module alimenté.
   - platform: gpio
     id: alim_capteur
-    pin: ${pin_power}
+    pin:
+      number: ${pin_power}
+      inverted: true
     restore_mode: ALWAYS_ON
     internal: true
 
@@ -242,7 +254,7 @@ sensor:
       # plage (zone aveugle, 0 = pas d'écho, écho aberrant au-delà du fond de la cuve).
       - lambda: |-
           float cm = x * 100.0;
-          if (cm < ${distance_min_cm} || cm > ${distance_max_cm}) return {};
+          if (cm < ${distance_min_cm} || cm > ${distance_fond_cm} + ${marge_fond_cm}) return {};
           return cm;
       # Médiane de 9 mesures : élimine les valeurs isolées (ondulations, gouttes, parasites).
       - median:
@@ -261,7 +273,7 @@ sensor:
         - script.execute: fin_de_cycle
 
   # Noms "Level" et "Depth" : reconnus par la carte.
-  # Level est un niveau en VOLUME (%), calculé d'après la forme de la cuve.
+  # Level est un niveau en % du VOLUME total, calculé d'après la forme de la cuve.
   - platform: template
     name: "Level"
     id: niveau_pct
@@ -272,17 +284,29 @@ sensor:
     lambda: |-
       float d = id(distance_brute).state;
       if (isnan(d)) return NAN;
-      // y : fraction de la hauteur utile occupée par le mazout (0 à 1)
-      float y = (${distance_vide_cm} - d) / (${distance_vide_cm} - ${distance_pleine_cm});
-      if (y < 0) y = 0;
-      if (y > 1) y = 1;
-      float v = y;
-      if (std::string("${forme_cuve}") == "cylinder_horizontal") {
-        // Segment circulaire : fraction de l'aire du disque sous la hauteur y.
-        float t = 1.0f - 2.0f * y;
-        v = (acosf(t) - t * sqrtf(fmaxf(0.0f, 1.0f - t * t))) / (float) M_PI;
+      const std::string forme = "${forme_cuve}";
+      const float D = ${diametre_cm};
+      const float Hc = ${hauteur_cm};
+      float H = (forme == "cylindre_horizontal") ? D : Hc;
+      if (H <= 0) return NAN;
+      float h = ${distance_fond_cm} - d;
+      if (h < 0) h = 0;
+      if (h > H) h = H;
+      float frac;
+      if (forme == "cylindre_horizontal") {
+        float R = D / 2.0;
+        float x = (R - h) / R;
+        if (x > 1) x = 1;
+        if (x < -1) x = -1;
+        float s = 2 * R * h - h * h;
+        if (s < 0) s = 0;
+        float aire = R * R * acosf(x) - (R - h) * sqrtf(s);
+        frac = aire / (M_PI * R * R);
+      } else {
+        // Cylindre vertical et rectangulaire : section constante.
+        frac = h / H;
       }
-      return v * 100.0;
+      return frac * 100.0;
     update_interval: never
 
   # Hauteur de mazout au-dessus du fond de la cuve, en mm.
@@ -296,11 +320,12 @@ sensor:
     lambda: |-
       float d = id(distance_brute).state;
       if (isnan(d)) return NAN;
-      float h = (${distance_vide_cm} - d) * 10.0;
-      float hmax = (${distance_vide_cm} - ${distance_pleine_cm}) * 10.0;
+      const std::string forme = "${forme_cuve}";
+      float H = (forme == "cylindre_horizontal") ? ${diametre_cm} : ${hauteur_cm};
+      float h = ${distance_fond_cm} - d;
       if (h < 0) h = 0;
-      if (h > hmax) h = hmax;
-      return h;
+      if (H > 0 && h > H) h = H;
+      return h * 10.0;
     update_interval: never
 
   - platform: template
@@ -313,7 +338,54 @@ sensor:
     lambda: |-
       float p = id(niveau_pct).state;
       if (isnan(p)) return NAN;
-      return p * ${capacite_litres} / 100.0;
+      const std::string forme = "${forme_cuve}";
+      const float L = ${longueur_cm};
+      const float W = ${largeur_cm};
+      const float D = ${diametre_cm};
+      const float Hc = ${hauteur_cm};
+      float total_l = ${capacite_litres};
+      if (total_l <= 0) {
+        if (forme == "cylindre_horizontal")
+          total_l = M_PI * (D / 2) * (D / 2) * L / 1000.0;
+        else if (forme == "cylindre_vertical")
+          total_l = M_PI * (D / 2) * (D / 2) * Hc / 1000.0;
+        else
+          total_l = L * W * Hc / 1000.0;
+      }
+      return p * total_l / 100.0;
+    update_interval: never
+
+  # Batterie : le nom "Battery" est reconnu par la carte. La tension porte un autre nom
+  # ("Battery voltage") pour ne pas être prise pour le pourcentage.
+  - platform: adc
+    id: batterie_v
+    name: "Battery voltage"
+    pin: ${pin_batterie}
+    attenuation: 12db
+    samples: 16
+    device_class: voltage
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 2
+    update_interval: never
+    filters:
+      - multiply: 2.0   # diviseur 1 MΩ / 1 MΩ ; ajuster au multimètre
+
+  - platform: template
+    id: batterie_pct
+    name: "Battery"
+    device_class: battery
+    unit_of_measurement: "%"
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    lambda: |-
+      float v = id(batterie_v).state;
+      if (isnan(v)) return NAN;
+      float p = (v - 3.3) / (4.15 - 3.3) * 100.0;
+      if (p < 0) p = 0;
+      if (p > 100) p = 100;
+      return p;
     update_interval: never
 
   - platform: wifi_signal
@@ -322,6 +394,3 @@ sensor:
     entity_category: diagnostic
     # Mis à jour en fin de cycle (component.update), sinon il ne publierait jamais.
     update_interval: never
-
-  # Batterie : pas encore câblée. Quand un diviseur de tension sera relié à une broche ADC
-  # libre, ajouter ici un capteur nommé "Battery" (en %) : la carte l'affichera seule.
