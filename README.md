@@ -58,16 +58,19 @@ La carte cherche un appareil dont le **modèle** est `TANK-LEVEL-C6` (ou dont le
 
 `esphome/cuve-a-mazout.yaml` : ESP32-C6 (DFRobot Beetle) et module ultrason JSN-SR04T ou AJ-SR04M, Wi-Fi, veille profonde, mode maintenance. Il déclare le projet `bethebiz.TANK-LEVEL-C6` (le modèle vu par HA) et nomme ses entités comme ci-dessus, donc la carte le reconnaît sans réglage.
 
-À régler dans les `substitutions` (rien n'est en dur) :
+Tout se règle dans Home Assistant, sur l'appareil (entités de configuration), sans toucher au YAML ni reflasher :
 
-| Paramètre | Rôle |
+| Entité | Rôle |
 |---|---|
-| `forme_cuve` | `cylindre_horizontal`, `cylindre_vertical` ou `rectangulaire` (la carte comprend ces valeurs) |
-| `longueur_cm`, `largeur_cm`, `diametre_cm`, `hauteur_cm` | Dimensions intérieures utiles selon la forme, les autres restent à `0` |
-| `distance_fond_cm` | Distance du capteur au fond intérieur de la cuve (compter une rehausse éventuelle) |
-| `capacite_litres` | `0` : volume calculé par la géométrie ; sinon capacité réelle de la cuve |
-| `distance_min_cm`, `marge_fond_cm` | Zone aveugle du module, et marge au-delà du fond au-delà de laquelle une mesure est jugée aberrante |
-| `pin_trigger`, `pin_echo`, `pin_power`, `pin_batterie` | Broches (à confirmer sur le brochage de la carte) |
+| `Forme de la cuve` | `cylindre_horizontal`, `cylindre_vertical` ou `rectangulaire` (la carte comprend ces valeurs) |
+| `Longueur`, `Largeur`, `Diamètre`, `Hauteur` | Dimensions intérieures utiles selon la forme, les autres restent à `0` |
+| `Distance au fond` | Distance du capteur au fond intérieur de la cuve (compter une rehausse éventuelle) |
+| `Capacité` | `0` : volume calculé par la géométrie ; sinon capacité réelle de la cuve |
+| `Zone aveugle`, `Marge au fond` | Zone aveugle du module, et marge au-delà du fond à partir de laquelle une mesure est jugée aberrante |
+| `Intervalle de mesure` | Heures de veille entre deux mesures |
+| `Seuil bas`, `Seuil haut` | Seuils d'alarme en % |
+
+Ces valeurs sont mémorisées dans l'ESP. Comme il dort entre deux mesures, activer le mode maintenance avant de les modifier ; elles sont prises en compte à la mesure suivante. Seules les broches (`pin_*`) restent dans le YAML, car elles dépendent du câblage.
 
 Le capteur doit rester à au moins 20 cm au-dessus du niveau maximal de remplissage (zone aveugle du module). Le câblage (MOSFET canal P sur l'alimentation du module, diviseur de batterie) est décrit dans la documentation du projet.
 

@@ -2,22 +2,8 @@ substitutions:
   name: cuve-mazout
   friendly_name: Cuve mazout
 
-  # ---- Cuve (à adapter) ----
-  # forme_cuve : cylindre_horizontal | cylindre_vertical | rectangulaire
-  # (la carte tank-level-card lit cette valeur et dessine la bonne forme)
-  forme_cuve: cylindre_horizontal
-  longueur_cm: "130"      # cylindre horizontal, rectangulaire
-  largeur_cm: "0"         # rectangulaire
-  diametre_cm: "120"      # cylindres (hauteur de liquide maximale d'un cylindre horizontal)
-  hauteur_cm: "0"         # cylindre vertical, rectangulaire
-  # Distance capteur -> fond intérieur de la cuve (compter la rehausse éventuelle)
-  distance_fond_cm: "145"
-  # 0 = volume calculé par la géométrie, sinon capacité réelle de la cuve en litres
-  capacite_litres: "0"
-  # Zone aveugle du module AJ-SR04 : toute mesure plus courte est ignorée
-  distance_min_cm: "20"
-  # Une mesure plus longue que (fond + marge) est aberrante et ignorée
-  marge_fond_cm: "15"
+  # Les dimensions de la cuve, la forme, les seuils et l'intervalle de mesure se règlent
+  # dans Home Assistant (entités de configuration de l'appareil, mode maintenance activé).
 
   # ---- Broches (à confirmer sur le brochage de la Beetle) ----
   # Éviter GPIO4, 5, 8, 9, 12, 13, 15. L'ADC du C6 n'existe que sur GPIO0 à 6.
@@ -26,7 +12,6 @@ substitutions:
   pin_power: GPIO22
   pin_batterie: GPIO6
 
-  duree_veille: 6h
   # Temps laissé pour obtenir une mesure valide avant de déclarer le capteur en défaut
   delai_mesure: 15s
 
@@ -37,7 +22,7 @@ esphome:
   # La carte tank-level-card cherche le modèle "TANK-LEVEL-C6" pour trouver ses entités.
   project:
     name: "bethebiz.TANK-LEVEL-C6"
-    version: "1.2.0"
+    version: "1.3.0"
   on_boot:
     priority: -100
     then:
@@ -87,7 +72,8 @@ wifi:
 deep_sleep:
   id: deep_sleep_1
   run_duration: 60s
-  sleep_duration: ${duree_veille}
+  # Valeur par défaut : la durée réelle vient de l'entité "Intervalle de mesure".
+  sleep_duration: 6h
 
 globals:
   # Vrai dès qu'une mesure valide a été obtenue pendant ce réveil.
@@ -120,11 +106,135 @@ script:
           condition:
             binary_sensor.is_off: mode_maintenance
           then:
-            - deep_sleep.enter: deep_sleep_1
+            - deep_sleep.enter:
+                id: deep_sleep_1
+                sleep_duration: !lambda 'return (uint32_t)(id(intervalle_h).state * 3600000.0f);'
 
-# Seuils d'alarme modifiables depuis HA (pendant le mode maintenance : l'ESP dort le reste du temps).
-# Ils servent aussi de repères sur la carte (champs "min" et "max" de la carte).
+# Réglages modifiables depuis HA. Ils sont mémorisés dans la flash de l'ESP.
+# L'ESP dort la plupart du temps : activer le mode maintenance avant de les modifier,
+# la valeur est prise en compte à la mesure suivante.
+select:
+  - platform: template
+    name: "Forme de la cuve"
+    id: forme_cuve
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    options:
+      - cylindre_horizontal
+      - cylindre_vertical
+      - rectangulaire
+    initial_option: cylindre_horizontal
+    on_value:
+      then:
+        - component.update: forme_txt
+
 number:
+  # Dimensions intérieures. Mettre à 0 celles qui ne servent pas à la forme choisie.
+  - platform: template
+    name: "Longueur"
+    id: longueur_cm
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 130
+    min_value: 0
+    max_value: 1000
+    step: 1
+    unit_of_measurement: "cm"
+  - platform: template
+    name: "Largeur"
+    id: largeur_cm
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 1000
+    step: 1
+    unit_of_measurement: "cm"
+  - platform: template
+    name: "Diamètre"
+    id: diametre_cm
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 120
+    min_value: 0
+    max_value: 1000
+    step: 1
+    unit_of_measurement: "cm"
+  - platform: template
+    name: "Hauteur"
+    id: hauteur_cm
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 1000
+    step: 1
+    unit_of_measurement: "cm"
+  # Distance capteur -> fond intérieur de la cuve (compter la rehausse éventuelle).
+  - platform: template
+    name: "Distance au fond"
+    id: distance_fond_cm
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 145
+    min_value: 0
+    max_value: 600
+    step: 0.5
+    unit_of_measurement: "cm"
+  # 0 = volume calculé par la géométrie, sinon capacité réelle de la cuve.
+  - platform: template
+    name: "Capacité"
+    id: capacite_litres
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 100000
+    step: 10
+    unit_of_measurement: "L"
+  # Zone aveugle du module AJ-SR04 : toute mesure plus courte est ignorée.
+  - platform: template
+    name: "Zone aveugle"
+    id: distance_min_cm
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+    min_value: 0
+    max_value: 100
+    step: 1
+    unit_of_measurement: "cm"
+  # Une mesure plus longue que (fond + marge) est aberrante et ignorée.
+  - platform: template
+    name: "Marge au fond"
+    id: marge_fond_cm
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 15
+    min_value: 0
+    max_value: 100
+    step: 1
+    unit_of_measurement: "cm"
+  - platform: template
+    name: "Intervalle de mesure"
+    id: intervalle_h
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 6
+    min_value: 1
+    max_value: 24
+    step: 1
+    unit_of_measurement: "h"
+  # Seuils d'alarme (en % de volume), aussi utilisés comme repères par la carte.
   - platform: template
     name: "Seuil bas"
     id: seuil_bas
@@ -225,7 +335,7 @@ text_sensor:
     name: "Shape"
     id: forme_txt
     entity_category: diagnostic
-    lambda: 'return std::string("${forme_cuve}");'
+    lambda: 'return id(forme_cuve).current_option();'
     update_interval: never
 
 sensor:
@@ -254,7 +364,7 @@ sensor:
       # plage (zone aveugle, 0 = pas d'écho, écho aberrant au-delà du fond de la cuve).
       - lambda: |-
           float cm = x * 100.0;
-          if (cm < ${distance_min_cm} || cm > ${distance_fond_cm} + ${marge_fond_cm}) return {};
+          if (cm < id(distance_min_cm).state || cm > id(distance_fond_cm).state + id(marge_fond_cm).state) return {};
           return cm;
       # Médiane de 9 mesures : élimine les valeurs isolées (ondulations, gouttes, parasites).
       - median:
@@ -284,12 +394,12 @@ sensor:
     lambda: |-
       float d = id(distance_brute).state;
       if (isnan(d)) return NAN;
-      const std::string forme = "${forme_cuve}";
-      const float D = ${diametre_cm};
-      const float Hc = ${hauteur_cm};
+      const std::string forme = id(forme_cuve).current_option();
+      const float D = id(diametre_cm).state;
+      const float Hc = id(hauteur_cm).state;
       float H = (forme == "cylindre_horizontal") ? D : Hc;
       if (H <= 0) return NAN;
-      float h = ${distance_fond_cm} - d;
+      float h = id(distance_fond_cm).state - d;
       if (h < 0) h = 0;
       if (h > H) h = H;
       float frac;
@@ -320,9 +430,9 @@ sensor:
     lambda: |-
       float d = id(distance_brute).state;
       if (isnan(d)) return NAN;
-      const std::string forme = "${forme_cuve}";
-      float H = (forme == "cylindre_horizontal") ? ${diametre_cm} : ${hauteur_cm};
-      float h = ${distance_fond_cm} - d;
+      const std::string forme = id(forme_cuve).current_option();
+      float H = (forme == "cylindre_horizontal") ? id(diametre_cm).state : id(hauteur_cm).state;
+      float h = id(distance_fond_cm).state - d;
       if (h < 0) h = 0;
       if (H > 0 && h > H) h = H;
       return h * 10.0;
@@ -338,12 +448,12 @@ sensor:
     lambda: |-
       float p = id(niveau_pct).state;
       if (isnan(p)) return NAN;
-      const std::string forme = "${forme_cuve}";
-      const float L = ${longueur_cm};
-      const float W = ${largeur_cm};
-      const float D = ${diametre_cm};
-      const float Hc = ${hauteur_cm};
-      float total_l = ${capacite_litres};
+      const std::string forme = id(forme_cuve).current_option();
+      const float L = id(longueur_cm).state;
+      const float W = id(largeur_cm).state;
+      const float D = id(diametre_cm).state;
+      const float Hc = id(hauteur_cm).state;
+      float total_l = id(capacite_litres).state;
       if (total_l <= 0) {
         if (forme == "cylindre_horizontal")
           total_l = M_PI * (D / 2) * (D / 2) * L / 1000.0;
