@@ -1,18 +1,28 @@
 substitutions:
   name: cuve-mazout
   friendly_name: Cuve mazout
-  # Calibrage : distance capteur -> surface du mazout
+  # Forme de la cuve : rectangle, cylinder_vertical ou cylinder_horizontal (cylindre couché).
+  # Le niveau en % est un niveau en VOLUME : pour un cylindre couché, il n'est pas
+  # proportionnel à la hauteur de mazout, la conversion est faite ici.
+  forme_cuve: rectangle
+  # Calibrage : distance capteur -> surface du mazout.
+  # vide = distance capteur -> fond de la cuve ; pleine = distance capteur -> surface à 100 %.
+  # Pour un cylindre, (vide - pleine) doit être le diamètre intérieur (ou la hauteur utile).
   distance_vide_cm: "120"
   distance_pleine_cm: "30"
-  # Zone aveugle du module (JSN-SR04T environ 20 cm, AJ-SR04M environ 25 cm).
-  # Toute mesure plus courte est ignorée.
+  # Plage de mesures acceptées : au-dessous du minimum (zone aveugle du module : JSN-SR04T
+  # environ 20 cm, AJ-SR04M environ 25 cm) ou au-delà du maximum, la mesure est écartée.
   distance_min_cm: "20"
+  distance_max_cm: "150"
+  # Volume total de la cuve à 100 %, en litres.
   capacite_litres: "1500"
   # Broches (éviter GPIO4, 5, 8, 9, 15 : strapping). Vérifier la sérigraphie de la Beetle.
   pin_trigger: GPIO1
   pin_echo: GPIO2
   pin_power: GPIO3
   duree_veille: 6h
+  # Temps laissé pour obtenir une mesure valide avant de déclarer le capteur en défaut.
+  delai_mesure: 15s
 
 esphome:
   name: ${name}
@@ -21,7 +31,21 @@ esphome:
   # La carte tank-level-card cherche le modèle "TANK-LEVEL-C6" pour trouver ses entités.
   project:
     name: "bethebiz.TANK-LEVEL-C6"
-    version: "1.0.0"
+    version: "1.1.0"
+  on_boot:
+    priority: -100
+    then:
+      # Pas de mesure valide dans le délai (capteur absent ou débranché, échos aberrants) :
+      # on le signale, puis on termine le cycle normalement.
+      - delay: ${delai_mesure}
+      - if:
+          condition:
+            lambda: 'return !id(mesure_ok);'
+          then:
+            - binary_sensor.template.publish:
+                id: defaut_capteur
+                state: ON
+            - script.execute: fin_de_cycle
 
 esp32:
   board: esp32-c6-devkitm-1
@@ -59,6 +83,36 @@ deep_sleep:
   run_duration: 60s
   sleep_duration: ${duree_veille}
 
+globals:
+  # Vrai dès qu'une mesure valide a été obtenue pendant ce réveil.
+  - id: mesure_ok
+    type: bool
+    initial_value: "false"
+
+script:
+  # Fin de cycle : attend l'envoi des valeurs à HA, puis dort (sauf en mode maintenance).
+  - id: fin_de_cycle
+    mode: single
+    then:
+      - wait_until:
+          condition:
+            api.connected:
+          timeout: 20s
+      # Attendre que l'état du mode maintenance soit connu : sans cela, un état
+      # "inconnu" est lu comme "désactivé" et l'ESP s'endormirait malgré la maintenance.
+      - wait_until:
+          condition:
+            lambda: 'return id(mode_maintenance).has_state();'
+          timeout: 10s
+      - component.update: forme_txt
+      - component.update: wifi_rssi
+      - delay: 2s
+      - if:
+          condition:
+            binary_sensor.is_off: mode_maintenance
+          then:
+            - deep_sleep.enter: deep_sleep_1
+
 # Seuils d'alarme modifiables depuis HA (pendant le mode maintenance : l'ESP dort le reste du temps).
 # Ils servent aussi de repères sur la carte (champs "min" et "max" de la carte).
 number:
@@ -84,6 +138,18 @@ number:
     max_value: 100
     step: 1
     unit_of_measurement: "%"
+  # Test sans capteur : distance injectée quand la simulation est active.
+  - platform: template
+    name: "Distance simulée"
+    id: sim_distance
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 80
+    min_value: 0
+    max_value: 400
+    step: 0.5
+    unit_of_measurement: "cm"
 
 binary_sensor:
   - platform: homeassistant
@@ -99,6 +165,13 @@ binary_sensor:
               - deep_sleep.prevent: deep_sleep_1
             else:
               - deep_sleep.allow: deep_sleep_1
+
+  # Défaut capteur : publié ON si aucune mesure valide n'a été obtenue, OFF dès qu'une l'est.
+  # Les dernières valeurs valides restent affichées dans HA (rien n'est écrasé).
+  - platform: template
+    name: "Sensor fault"
+    id: defaut_capteur
+    device_class: problem
 
   # Noms "Low level" et "High level" : reconnus par la carte.
   - platform: template
@@ -124,12 +197,35 @@ switch:
     restore_mode: ALWAYS_ON
     internal: true
 
+  # Simulation : remplace la mesure par "Distance simulée". Toujours éteinte au démarrage,
+  # volontairement : un réveil de veille profonde redémarre l'ESP, donc une simulation
+  # oubliée ne peut pas fausser les mesures réelles. À utiliser avec le mode maintenance.
+  - platform: template
+    name: "Simulation"
+    id: sim_actif
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+
+text_sensor:
+  # Forme de la cuve, lue par la carte pour dessiner le bon réservoir.
+  - platform: template
+    name: "Shape"
+    id: forme_txt
+    entity_category: diagnostic
+    lambda: 'return std::string("${forme_cuve}");'
+    update_interval: never
+
 sensor:
   - platform: ultrasonic
     id: distance_brute
     name: "Distance mazout"
     trigger_pin: ${pin_trigger}
-    echo_pin: ${pin_echo}
+    # Pull-down interne : sans capteur branché, la broche ne flotte pas (pas d'échos fantômes),
+    # la mesure expire proprement et le défaut capteur est signalé.
+    echo_pin:
+      number: ${pin_echo}
+      mode: INPUT_PULLDOWN
     pulse_time: 20us
     timeout: 3m
     update_interval: 500ms
@@ -137,42 +233,35 @@ sensor:
     accuracy_decimals: 1
     state_class: measurement
     filters:
+      # Simulation : remplace toute mesure (y compris l'absence de capteur) par la valeur choisie.
+      - lambda: |-
+          if (id(sim_actif).state) return id(sim_distance).state / 100.0;
+          return x;
       - filter_out: nan
-      # Le composant renvoie des mètres. On convertit en cm et on écarte
-      # les mesures dans la zone aveugle (ou à 0 : pas d'écho).
+      # Le composant renvoie des mètres. On convertit en cm et on écarte les mesures hors
+      # plage (zone aveugle, 0 = pas d'écho, écho aberrant au-delà du fond de la cuve).
       - lambda: |-
           float cm = x * 100.0;
-          if (cm < ${distance_min_cm}) return {};
+          if (cm < ${distance_min_cm} || cm > ${distance_max_cm}) return {};
           return cm;
+      # Médiane de 9 mesures : élimine les valeurs isolées (ondulations, gouttes, parasites).
       - median:
-          window_size: 5
-          send_every: 5
-          send_first_at: 5
+          window_size: 9
+          send_every: 9
+          send_first_at: 9
     on_value:
       then:
+        - lambda: id(mesure_ok) = true;
+        - binary_sensor.template.publish:
+            id: defaut_capteur
+            state: OFF
         - component.update: niveau_pct
         - component.update: profondeur_mm
         - component.update: volume_l
-        - component.update: wifi_rssi
-        # Ne dormir qu'une fois les valeurs parties vers Home Assistant.
-        - wait_until:
-            condition:
-              api.connected:
-            timeout: 20s
-        # Attendre que l'état du mode maintenance soit connu : sans cela, un état
-        # "inconnu" est lu comme "désactivé" et l'ESP s'endormirait malgré la maintenance.
-        - wait_until:
-            condition:
-              lambda: 'return id(mode_maintenance).has_state();'
-            timeout: 10s
-        - delay: 2s
-        - if:
-            condition:
-              binary_sensor.is_off: mode_maintenance
-            then:
-              - deep_sleep.enter: deep_sleep_1
+        - script.execute: fin_de_cycle
 
   # Noms "Level" et "Depth" : reconnus par la carte.
+  # Level est un niveau en VOLUME (%), calculé d'après la forme de la cuve.
   - platform: template
     name: "Level"
     id: niveau_pct
@@ -183,10 +272,17 @@ sensor:
     lambda: |-
       float d = id(distance_brute).state;
       if (isnan(d)) return NAN;
-      float pct = (${distance_vide_cm} - d) / (${distance_vide_cm} - ${distance_pleine_cm}) * 100.0;
-      if (pct < 0) pct = 0;
-      if (pct > 100) pct = 100;
-      return pct;
+      // y : fraction de la hauteur utile occupée par le mazout (0 à 1)
+      float y = (${distance_vide_cm} - d) / (${distance_vide_cm} - ${distance_pleine_cm});
+      if (y < 0) y = 0;
+      if (y > 1) y = 1;
+      float v = y;
+      if (std::string("${forme_cuve}") == "cylinder_horizontal") {
+        // Segment circulaire : fraction de l'aire du disque sous la hauteur y.
+        float t = 1.0f - 2.0f * y;
+        v = (acosf(t) - t * sqrtf(fmaxf(0.0f, 1.0f - t * t))) / (float) M_PI;
+      }
+      return v * 100.0;
     update_interval: never
 
   # Hauteur de mazout au-dessus du fond de la cuve, en mm.
@@ -201,7 +297,9 @@ sensor:
       float d = id(distance_brute).state;
       if (isnan(d)) return NAN;
       float h = (${distance_vide_cm} - d) * 10.0;
+      float hmax = (${distance_vide_cm} - ${distance_pleine_cm}) * 10.0;
       if (h < 0) h = 0;
+      if (h > hmax) h = hmax;
       return h;
     update_interval: never
 
@@ -222,7 +320,7 @@ sensor:
     name: "Signal Wi-Fi"
     id: wifi_rssi
     entity_category: diagnostic
-    # Mis à jour à chaque mesure (component.update ci-dessus), sinon il ne publierait jamais.
+    # Mis à jour en fin de cycle (component.update), sinon il ne publierait jamais.
     update_interval: never
 
   # Batterie : pas encore câblée. Quand un diviseur de tension sera relié à une broche ADC
