@@ -22,16 +22,15 @@ esphome:
   # La carte tank-level-card cherche le modèle "TANK-LEVEL-C6" pour trouver ses entités.
   project:
     name: "bethebiz.TANK-LEVEL-C6"
-    version: "1.3.1"
+    version: "1.3.2"
   on_boot:
-    # Redémarrage pendant la maintenance : rester éveillé sans attendre que HA renvoie l'état.
-    - priority: 100
+    # Sécurité : au bout de 60 s, on s'endort quoi qu'il arrive, sauf en mode maintenance.
+    # (Le "run_duration" d'ESPHome est volontairement absent : il endormait l'ESP même
+    # avec la maintenance active.)
+    - priority: -100
       then:
-        - if:
-            condition:
-              lambda: 'return id(maintenance_derniere);'
-            then:
-              - deep_sleep.prevent: deep_sleep_1
+        - delay: 60s
+        - script.execute: dormir_si_possible
     - priority: -100
       then:
         # Pas de mesure valide dans le délai (capteur absent ou débranché, échos aberrants) :
@@ -82,9 +81,14 @@ wifi:
 
 deep_sleep:
   id: deep_sleep_1
-  run_duration: 60s
+  # Pas de run_duration : c'est le script "dormir_si_possible" qui décide quand dormir.
   # Valeur par défaut : la durée réelle vient de l'entité "Intervalle de mesure".
   sleep_duration: 6h
+
+# Un cycle plus court que le délai par défaut (1 min) ne validerait jamais le démarrage :
+# le compteur de redémarrages monterait à chaque réveil et l'ESP finirait en mode sans échec.
+safe_mode:
+  boot_is_good_after: 5s
 
 globals:
   # Dernier état connu du mode maintenance, gardé en flash : sert tant que HA n'a pas
@@ -119,8 +123,13 @@ script:
       - component.update: batterie_pct
       - component.update: wifi_rssi
       - delay: 2s
-      # On ne dort que si la maintenance est éteinte. Si HA n'a pas répondu, on se fie au
-      # dernier état connu (et non à un état "inconnu" lu comme éteint).
+      - script.execute: dormir_si_possible
+
+  # Seul endroit où l'ESP s'endort. Si HA n'a pas répondu, on se fie au dernier état connu
+  # de la maintenance (et non à un état "inconnu" lu comme éteint).
+  - id: dormir_si_possible
+    mode: restart
+    then:
       - if:
           condition:
             lambda: |-
@@ -128,9 +137,12 @@ script:
                   ? id(mode_maintenance).state : id(maintenance_derniere);
               return !maintenance;
           then:
+            - logger.log: "Maintenance éteinte : veille"
             - deep_sleep.enter:
                 id: deep_sleep_1
                 sleep_duration: !lambda 'return (uint32_t)(id(intervalle_h).state * 3600000.0f);'
+          else:
+            - logger.log: "Maintenance active : l'ESP reste éveillé"
 
 # Réglages modifiables depuis HA. Ils sont mémorisés dans la flash de l'ESP.
 # L'ESP dort la plupart du temps : activer le mode maintenance avant de les modifier,
@@ -300,13 +312,13 @@ binary_sensor:
     on_state:
       then:
         - lambda: id(maintenance_derniere) = x;
+        # Maintenance désactivée alors que l'ESP est éveillé : il peut se rendormir.
         - if:
             condition:
-              binary_sensor.is_on: mode_maintenance
+              binary_sensor.is_off: mode_maintenance
             then:
-              - deep_sleep.prevent: deep_sleep_1
-            else:
-              - deep_sleep.allow: deep_sleep_1
+              - delay: 5s
+              - script.execute: dormir_si_possible
 
   # Défaut capteur : publié ON si aucune mesure valide n'a été obtenue, OFF dès qu'une l'est.
   # Les dernières valeurs valides restent affichées dans HA (rien n'est écrasé).
@@ -514,7 +526,8 @@ sensor:
     accuracy_decimals: 0
     lambda: |-
       float v = id(batterie_v).state;
-      if (isnan(v)) return NAN;
+      // Moins de 2 V : pas de batterie raccordée (alimentation USB), on n'affiche rien.
+      if (isnan(v) || v < 2.0) return NAN;
       float p = (v - 3.3) / (4.15 - 3.3) * 100.0;
       if (p < 0) p = 0;
       if (p > 100) p = 100;
