@@ -22,21 +22,29 @@ esphome:
   # La carte tank-level-card cherche le modèle "TANK-LEVEL-C6" pour trouver ses entités.
   project:
     name: "bethebiz.TANK-LEVEL-C6"
-    version: "1.3.0"
+    version: "1.3.1"
   on_boot:
-    priority: -100
-    then:
-      # Pas de mesure valide dans le délai (capteur absent ou débranché, échos aberrants) :
-      # on le signale, puis on termine le cycle normalement.
-      - delay: ${delai_mesure}
-      - if:
-          condition:
-            lambda: 'return !id(mesure_ok);'
-          then:
-            - binary_sensor.template.publish:
-                id: defaut_capteur
-                state: ON
-            - script.execute: fin_de_cycle
+    # Redémarrage pendant la maintenance : rester éveillé sans attendre que HA renvoie l'état.
+    - priority: 100
+      then:
+        - if:
+            condition:
+              lambda: 'return id(maintenance_derniere);'
+            then:
+              - deep_sleep.prevent: deep_sleep_1
+    - priority: -100
+      then:
+        # Pas de mesure valide dans le délai (capteur absent ou débranché, échos aberrants) :
+        # on le signale, puis on termine le cycle normalement.
+        - delay: ${delai_mesure}
+        - if:
+            condition:
+              lambda: 'return !id(mesure_ok);'
+            then:
+              - binary_sensor.template.publish:
+                  id: defaut_capteur
+                  state: ON
+              - script.execute: fin_de_cycle
 
 esp32:
   board: esp32-c6-devkitm-1
@@ -51,6 +59,9 @@ logger:
 api:
   encryption:
     key: !secret cuve_api_key
+  # Par défaut l'ESP redémarre après 15 min sans connexion de HA. Inutile ici (il dort
+  # entre deux mesures) et néfaste en maintenance : un redémarrage faisait perdre l'état.
+  reboot_timeout: 0s
 
 ota:
   - platform: esphome
@@ -76,6 +87,12 @@ deep_sleep:
   sleep_duration: 6h
 
 globals:
+  # Dernier état connu du mode maintenance, gardé en flash : sert tant que HA n'a pas
+  # renvoyé l'état après un redémarrage ou une reconnexion.
+  - id: maintenance_derniere
+    type: bool
+    restore_value: true
+    initial_value: "false"
   # Vrai dès qu'une mesure valide a été obtenue pendant ce réveil.
   - id: mesure_ok
     type: bool
@@ -102,9 +119,14 @@ script:
       - component.update: batterie_pct
       - component.update: wifi_rssi
       - delay: 2s
+      # On ne dort que si la maintenance est éteinte. Si HA n'a pas répondu, on se fie au
+      # dernier état connu (et non à un état "inconnu" lu comme éteint).
       - if:
           condition:
-            binary_sensor.is_off: mode_maintenance
+            lambda: |-
+              bool maintenance = id(mode_maintenance).has_state()
+                  ? id(mode_maintenance).state : id(maintenance_derniere);
+              return !maintenance;
           then:
             - deep_sleep.enter:
                 id: deep_sleep_1
@@ -277,6 +299,7 @@ binary_sensor:
     internal: true
     on_state:
       then:
+        - lambda: id(maintenance_derniere) = x;
         - if:
             condition:
               binary_sensor.is_on: mode_maintenance

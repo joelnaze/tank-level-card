@@ -1,6 +1,6 @@
 # Tank level card
 
-Carte Lovelace (sans dépendance) pour un capteur de niveau de cuve à fuel ou à mazout : réservoir animé (rectangulaire, cylindrique vertical ou couché), pourcentage, profondeur, alarmes niveau bas et haut, défaut capteur, ancienneté de la mesure, batterie et interrupteur de maintenance discret. Les entités de l'appareil sont détectées automatiquement.
+Carte Lovelace (sans dépendance) pour un capteur de niveau de cuve à fuel ou à mazout : réservoir animé (rectangulaire, cylindrique vertical ou couché), pourcentage, litres restants, alarmes niveau bas et haut, défaut capteur, ancienneté de la mesure, batterie et interrupteur de maintenance discret. Les entités de l'appareil sont détectées automatiquement.
 
 ## Installation
 
@@ -23,7 +23,7 @@ Paramètres facultatifs, tous réglables dans l'éditeur visuel :
 | `shape` | `rectangle`, `cylinder_vertical` ou `cylinder_horizontal` (cuve couchée) ; les valeurs françaises du firmware (`rectangulaire`, `cylindre_vertical`, `cylindre_horizontal`) sont aussi comprises. Si absent, lu sur l'entité « Shape » de l'appareil |
 | `stale_hours` | Au-delà, la mesure est jugée ancienne (13 h par défaut, pour un réveil toutes les 6 h) |
 | `maintenance` | `input_boolean` ou `switch` du mode maintenance (`input_boolean.cuve_maintenance` par défaut). Affiche une petite icône clé à molette discrète dans le coin de la carte (orange quand la maintenance est activée) |
-| `level`, `depth`, `low`, `high`, `fault`, `battery` | Forcer une entité |
+| `level`, `volume`, `depth`, `low`, `high`, `fault`, `battery` | Forcer une entité |
 | `min`, `max` | Entités `number` des seuils, affichées comme repères sur le réservoir |
 
 ## Niveau en volume et forme de la cuve
@@ -47,6 +47,7 @@ La carte cherche un appareil dont le **modèle** est `TANK-LEVEL-C6` (ou dont le
 | Entité | Nom se terminant par |
 |---|---|
 | Niveau en % (volume) | `Level` |
+| Litres restants | `Volume mazout` ou `Volume` (sinon la carte affiche la profondeur, `Depth`) |
 | Profondeur en mm | `Depth` |
 | Alarme niveau bas | `Low level` |
 | Alarme niveau haut | `High level` |

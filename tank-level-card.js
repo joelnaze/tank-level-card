@@ -7,7 +7,7 @@
  * shape (rectangle | cylinder_vertical | cylinder_horizontal : sinon lue sur l'entité « Shape » de l'appareil),
  * stale_hours (au-delà, la mesure est jugée ancienne, 13 h par défaut),
  * maintenance (input_boolean ou switch du mode maintenance, input_boolean.cuve_maintenance par défaut : bouton sur la carte),
- * et pour forcer une entité : level, depth, low, high, battery, fault ;
+ * et pour forcer une entité : level, volume, depth, low, high, battery, fault ;
  * min / max : entités « number » des seuils, affichées comme repères sur le réservoir.
  *
  * Le niveau (level) est un niveau en VOLUME. Pour un cylindre couché, la hauteur du liquide
@@ -67,11 +67,11 @@ class TankLevelCard extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>
         :host { --c1: #ffc247; --c2: #b36b00; --glow: transparent; }
-        ha-card { padding: 16px; overflow: hidden; position: relative; }
+        ha-card { padding: 16px; overflow: hidden; position: relative; container-type: inline-size; }
         .title { padding-right: 24px; font-size: 1.05em; font-weight: 500; color: var(--secondary-text-color); margin-bottom: 4px; }
-        .row { display: flex; align-items: center; gap: 18px; }
-        .row.h { flex-wrap: wrap; }
-        svg.tank { width: 130px; flex: none; overflow: visible; }
+        /* Étroit : réservoir centré, infos dessous et centrées. Large : côte à côte, infos à gauche. */
+        .row { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+        svg.tank { width: 130px; max-width: 100%; flex: none; overflow: visible; }
         svg.tank.h { width: 190px; }
         .shell { fill: var(--card-background-color, #fff); fill-opacity: .35; stroke: var(--primary-text-color); stroke-opacity: .55; stroke-width: 3; }
         .cap { fill: none; stroke: var(--primary-text-color); stroke-opacity: .35; stroke-width: 2; }
@@ -84,11 +84,23 @@ class TankLevelCard extends HTMLElement {
         .tick { stroke: var(--secondary-text-color); stroke-width: 1.5; opacity: .7; }
         .ticklbl { fill: var(--secondary-text-color); font-size: 9px; }
         .mark { stroke-width: 1.6; stroke-dasharray: 4 3; }
-        .info { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-        .badge { align-self: flex-start; padding: 3px 12px; border-radius: 14px; color: #fff; font-size: .85em; font-weight: 500; background: #43a047; }
+        .info { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; min-width: 0; }
+        .badge { align-self: center; padding: 3px 12px; border-radius: 14px; color: #fff; font-size: .85em; font-weight: 500; background: #43a047; }
         .meta { display: flex; flex-direction: column; gap: 4px; font-size: .92em; color: var(--secondary-text-color); }
         .meta b { color: var(--primary-text-color); font-weight: 500; }
-        .batt { display: flex; align-items: center; gap: 6px; }
+        .batt { display: flex; align-items: center; justify-content: center; gap: 6px; }
+        @container (min-width: 380px) {
+          ha-card:not(.compact) .row:not(.h) { flex-direction: row; gap: 18px; }
+          ha-card:not(.compact) .row:not(.h) .info { align-items: flex-start; text-align: left; }
+          ha-card:not(.compact) .row:not(.h) .badge { align-self: flex-start; }
+          ha-card:not(.compact) .row:not(.h) .batt { justify-content: flex-start; }
+        }
+        @container (min-width: 460px) {
+          ha-card:not(.compact) .row.h { flex-direction: row; gap: 18px; }
+          ha-card:not(.compact) .row.h .info { align-items: flex-start; text-align: left; }
+          ha-card:not(.compact) .row.h .badge { align-self: flex-start; }
+          ha-card:not(.compact) .row.h .batt { justify-content: flex-start; }
+        }
         .dim .pcttext { opacity: .75; }
         .pcttext { font-size: 28px; font-weight: 700; fill: var(--primary-text-color); text-anchor: middle;
                    paint-order: stroke; stroke: var(--card-background-color, #000); stroke-width: 4px; stroke-linejoin: round; }
@@ -104,7 +116,7 @@ class TankLevelCard extends HTMLElement {
         .compact .row { flex-direction: column; gap: 6px; }
         .compact svg.tank { width: 96px; }
         .compact svg.tank.h { width: 150px; }
-        .compact .badge, .compact #depth, .compact #age, .compact #ticks, .compact #marks { display: none; }
+        .compact .badge, .compact #remain, .compact #age, .compact #ticks, .compact #marks { display: none; }
         .compact .badge.issue { display: block; align-self: center; }
         .compact .info { align-items: center; }
         @keyframes slide { to { transform: translateX(-40px); } }
@@ -119,7 +131,7 @@ class TankLevelCard extends HTMLElement {
           <div class="info">
             <div class="badge" id="state">—</div>
             <div class="meta">
-              <div id="depth"></div>
+              <div id="remain"></div>
               <div id="age"></div>
               <div class="batt" id="batt"></div>
             </div>
@@ -225,6 +237,7 @@ class TankLevelCard extends HTMLElement {
       if (/low level$/.test(n)) ent.low = id;
       else if (/high level$/.test(n)) ent.high = id;
       else if (/depth$/.test(n)) ent.depth = id;
+      else if (/volume( mazout| fuel)?$|litres?$|liters?$/.test(n)) ent.volume = id;
       else if (/shape$|forme$/.test(n)) ent.shape_entity = id;
       else if (/fault$|d[ée]faut$/.test(n)) ent.fault = id;
       else if (/level$/.test(n)) ent.level = id;
@@ -250,7 +263,7 @@ class TankLevelCard extends HTMLElement {
       return isNaN(v) ? null : v;
     };
     const on = id => !!(stateOf(id) && stateOf(id).state === "on");
-    const level = num(c.level), depth = num(c.depth), batt = num(c.battery);
+    const level = num(c.level), depth = num(c.depth), volume = num(c.volume), batt = num(c.battery);
     const low = on(c.low), high = on(c.high), fault = on(c.fault);
     const root = this.shadowRoot, q = x => root.querySelector(x);
 
@@ -304,7 +317,12 @@ class TankLevelCard extends HTMLElement {
     const badge = q("#state");
     badge.textContent = label; badge.style.background = bg;
     badge.classList.toggle("issue", issue);
-    q("#depth").innerHTML = depth === null ? "" : `Profondeur <b>${Math.round(depth)} mm</b>`;
+    /* Litres restants ; à défaut d'entité volume, la profondeur */
+    const vSt = stateOf(c.volume);
+    const vUnit = (vSt && vSt.attributes.unit_of_measurement) || "L";
+    q("#remain").innerHTML = volume !== null
+      ? `Restant <b>${Math.round(volume).toLocaleString("fr-FR")} ${vUnit}</b>`
+      : (depth === null ? "" : `Profondeur <b>${Math.round(depth)} mm</b>`);
     q("#age").innerHTML = ageMs === null || isNaN(ageMs) ? "" : `Mesure il y a <b>${tlFmtAge(ageMs)}</b>`;
     q("#batt").innerHTML = batt === null ? "" :
       `<svg width="26" height="12" viewBox="0 0 26 12"><rect x="0.5" y="0.5" width="22" height="11" rx="2.5" fill="none" stroke="currentColor"/>`
@@ -345,6 +363,7 @@ const TANK_SCHEMA = [
     {value: "cylinder_horizontal", label: "Cylindrique couché (horizontal)"}]}}},
   {name: "stale_hours", selector: {number: {min: 1, max: 240, step: 1, mode: "box"}}},
   {name: "level", selector: {entity: {domain: "sensor"}}},
+  {name: "volume", selector: {entity: {domain: "sensor"}}},
   {name: "depth", selector: {entity: {domain: "sensor"}}},
   {name: "low", selector: {entity: {domain: "binary_sensor"}}},
   {name: "high", selector: {entity: {domain: "binary_sensor"}}},
@@ -360,7 +379,8 @@ const TANK_LABELS = {
   shape: "Forme de la cuve (auto si vide)",
   stale_hours: "Mesure jugée ancienne après (heures, 13 par défaut)",
   level: "Niveau % en volume (auto si vide)",
-  depth: "Profondeur (auto si vide)",
+  volume: "Volume restant en litres (auto si vide)",
+  depth: "Profondeur, si pas de volume (auto si vide)",
   low: "Alarme niveau bas (auto si vide)",
   high: "Alarme niveau haut (auto si vide)",
   fault: "Défaut capteur (auto si vide)",
@@ -392,5 +412,5 @@ customElements.define("tank-level-card", TankLevelCard);
 window.customCards = window.customCards || [];
 window.customCards.push({
   type: "tank-level-card", name: "Tank level card", preview: true,
-  description: "Niveau de cuve à fuel : réservoir (rectangulaire ou cylindrique), alarmes, défaut capteur, profondeur, batterie (entités détectées automatiquement)",
+  description: "Niveau de cuve à fuel : réservoir (rectangulaire ou cylindrique), alarmes, défaut capteur, litres restants, batterie (entités détectées automatiquement)",
 });
